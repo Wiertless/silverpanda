@@ -35,6 +35,8 @@ jobs:
           recipe: ${{ matrix.recipe }}
           cosign_private_key: ${{ secrets.SIGNING_SECRET }}
           registry_token: ${{ github.token }}
+          # Dependabot and fork PRs get no repo secrets, so there's no key to sign with: build only.
+          push: ${{ secrets.SIGNING_SECRET != '' }}
           pr_event_number: ${{ github.event.number }}
           maximize_build_space: true
           # Rechunk with rpm-ostree so updates only download changed layers.
