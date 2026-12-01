@@ -67,7 +67,7 @@ modules:
           - org.gnome.Loupe
           - org.gnome.World.PikaBackup
           - com.github.neithern.g4music
-          - io.gitlab.librewolf-community
+          #- io.gitlab.librewolf-community
       # Adds the Flathub user remote; no user Flatpaks are installed.
       - scope: user
 
