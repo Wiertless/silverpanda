@@ -60,11 +60,13 @@ ProtectSystem=full
 RestrictRealtime=yes
 LockPersonality=yes
 # Models are most of the memory (Gemma 4 E2B on the NPU is ~5 GB with the
-# embedding model, the 9B alone ~9 GB; both at once ~13 GB of 16). Past 10 GB
-# the kernel reclaims this service's cache first; at 11 GB it kills the model
-# server, which restarts, instead of the whole desktop freezing.
-MemoryHigh=10G
-MemoryMax=11G
+# embedding model, the 9B alone ~9 GB; Inkling 2 Mini at 2.4 bits ~11.6 GB with
+# its NPU buffers, ~12.7 GB while reading a long prompt). The NPU buffers are
+# pinned, so past MemoryHigh the kernel can only throttle the model server (at
+# 10 GB Inkling seemed to hang); at MemoryMax it kills the model server, which
+# restarts, instead of the whole desktop freezing. ~1.4 GB stays for the desktop.
+MemoryHigh=13G
+MemoryMax=13.5G
 UNIT
 
 # Defaults for this image, on top of the package's:
