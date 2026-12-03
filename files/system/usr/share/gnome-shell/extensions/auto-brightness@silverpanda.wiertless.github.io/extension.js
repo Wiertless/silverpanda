@@ -29,6 +29,10 @@ const USER_SOURCES = ['set property', 'external'];
 // the last reading used, so a slow drift still gets through once it adds up.
 const NOISE_SHARE = 0.12;
 const NOISE_LUX = 3;
+// After a wake-up the sensor first reads 0 until silverpanda-als-after-sleep
+// reconnects it and restarts iio-sensor-proxy (~6 s). The brightness holds still
+// until a reading from the restarted sensor comes in, or this long at most.
+const WAKE_HOLD_S = 15;
 
 const SensorProxy = Gio.DBusProxy.makeProxyWrapper(`
 <node>
@@ -107,6 +111,16 @@ export default class AutoBrightness extends Extension {
         this._current = null;
         this._goal = null;
         this._claimed = false;
+        this._claimReplied = false;
+        this._hold = false;
+        this._holdTimer = 0;
+        // Sleep: readings stop counting when it starts and until the sensor is back after it.
+        this._sleepSignal = Gio.DBus.system.signal_subscribe('org.freedesktop.login1',
+            'org.freedesktop.login1.Manager', 'PrepareForSleep', '/org/freedesktop/login1', null,
+            Gio.DBusSignalFlags.NONE, (_c, _s, _o, _i, _n, params) => {
+                const [sleeping] = params.deepUnpack();
+                this._startHold(sleeping ? 0 : WAKE_HOLD_S);
+            });
         this._settings = this.getSettings();
         this._power = new Gio.Settings({schema_id: POWER_SCHEMA});
         this._power.connectObject('changed::ambient-enabled', () => this._update(), this);
@@ -122,10 +136,18 @@ export default class AutoBrightness extends Extension {
                 }
                 this._proxy = proxy;
                 proxy.connectObject(
-                    'g-properties-changed', () => this._read(),
-                    // iio-sensor-proxy restarted: its claims are gone.
+                    'g-properties-changed', (_p, changed) => {
+                        // The first reading after the restarted proxy took our claim ends a hold.
+                        if (this._hold && this._claimReplied && changed.lookup_value('LightLevel', null))
+                            this._endHold();
+                        else
+                            this._read();
+                    },
+                    // iio-sensor-proxy restarted: its claims are gone, and so is its last reading.
                     'notify::g-name-owner', () => {
                         this._claimed = false;
+                        this._claimReplied = false;
+                        this._startHold(WAKE_HOLD_S);
                         this._update();
                     }, this);
                 this._read();
@@ -156,6 +178,8 @@ export default class AutoBrightness extends Extension {
         this._indicator.destroy();
         this._toggle = this._indicator = null;
         this._manager.disconnectObject(this);
+        Gio.DBus.system.signal_unsubscribe(this._sleepSignal);
+        this._clearHoldTimer();
         this._stop();
         this._cancel.cancel();
         if (this._proxy) {
@@ -190,13 +214,50 @@ export default class AutoBrightness extends Extension {
         if (!this._proxy || want === this._claimed)
             return;
         this._claimed = want;
-        if (want)
-            this._proxy.ClaimLightRemote(() => {});
-        else
+        this._claimReplied = false;
+        if (want) {
+            this._proxy.ClaimLightRemote(() => {
+                this._claimReplied = this._claimed;
+            });
+        } else {
             this._proxy.ReleaseLightRemote(() => {});
+        }
+    }
+
+    // Hold the brightness where it is and ignore readings; `seconds` 0 holds until
+    // the next call (going to sleep), otherwise it ends by itself after that long.
+    _startHold(seconds) {
+        if (!this._manager)
+            return;
+        this._hold = true;
+        this._stop();
+        this._clearHoldTimer();
+        if (seconds > 0) {
+            this._holdTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
+                this._holdTimer = 0;
+                this._endHold();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    // Take the sensor's current reading as new (not compared with the one before the hold).
+    _endHold() {
+        this._clearHoldTimer();
+        this._hold = false;
+        this._lux = null;
+        this._read();
+    }
+
+    _clearHoldTimer() {
+        if (this._holdTimer)
+            GLib.source_remove(this._holdTimer);
+        this._holdTimer = 0;
     }
 
     _read() {
+        if (this._hold)
+            return;
         const lux = this._proxy?.LightLevel;
         if (typeof lux !== 'number') {
             this._lux = null;
@@ -219,6 +280,13 @@ export default class AutoBrightness extends Extension {
         this._claim();
         this._toggle?.set({visible: this._sensor()});
         this._updateKeyboard();
+        // Sleep, or the sensor briefly gone (iio-sensor-proxy restarting): stay put,
+        // rather than follow a stale reading or hand the screen to gsd-power for a moment.
+        if (this._power.get_boolean('ambient-enabled') && this._current !== null &&
+            (this._hold || !this._sensor() || this._lux === null)) {
+            this._stop();
+            return;
+        }
         if (!this._on() || this._lux === null) {
             // Off: whatever gsd-power says (-1, "no auto brightness", when it's off too).
             this._stop();
