@@ -5,8 +5,8 @@
 # binaries. Bump VERSION and SHA256 together to update it.
 set -euo pipefail
 
-VERSION=0.35.2
-SHA256=c4d6a42ab4d54551681318a38d48c123da8ef319c284b81d3bc43af616e4134a
+VERSION=0.36.0
+SHA256=bb41c2f006781046cc3a745f1c1f9f4f4f73f72f6570146ad112211e05db2d18
 
 url="https://github.com/Wiertless/panda-assistant/releases/download/v${VERSION}/panda-assistant-${VERSION}.tar.gz"
 work=$(mktemp -d)
