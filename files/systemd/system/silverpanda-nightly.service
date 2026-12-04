@@ -3,4 +3,7 @@ Description=Restart into a staged update at night and go back to sleep
 
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/silverpanda/nightly-update.sh
+# Hold off sleep while it runs: woken with the lid closed, GNOME suspends again
+# at once and froze the job mid-wait. It puts itself back to sleep past this
+# lock (systemctl suspend --check-inhibitors=no).
+ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block --who=silverpanda-nightly "--why=Restarting into a staged update" /usr/libexec/silverpanda/nightly-update.sh
