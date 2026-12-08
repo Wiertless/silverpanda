@@ -13,22 +13,40 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, SystemIndicator} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {readCurve, target} from './curve.js';
+import {learnAt, readCurve, target} from './curve.js';
 
 const POWER_SCHEMA = 'org.gnome.settings-daemon.plugins.power';
+const COLOR_SCHEMA = 'org.gnome.settings-daemon.plugins.color';
 const TICK_MS = 50;
-// The keyboard comes back on below this share of keyboard-off-lux (no flicker at the edge).
+// The keyboard (and Night Light) come back on below this share of their off level
+// (no flicker at the edge).
 const KEYBOARD_ON_SHARE = 0.7;
 // gsd-power's names for keyboard changes the user made: over D-Bus (the Quick
 // Settings slider and toggle, the Settings app) and with the Fn key. Others
 // (gsd-power restoring or dimming it) don't count as the user's choice.
 const USER_SOURCES = ['set property', 'external'];
-// Sensor noise: a reading counts only if it differs from the last one used by
-// more than ~12% (about the smallest change in light people notice) and by at
-// least 3 lux (near darkness the sensor flickers between 0 and 2). Compared with
-// the last reading used, so a slow drift still gets through once it adds up.
-const NOISE_SHARE = 0.12;
+// A change in the light counts once it has lasted: 10% brighter for 3 s, or 20%
+// darker for 7 s (Android's adaptive brightness waits 4 s and 8 s; Apple's
+// patent US9330606 treats changes under ~7 s as passing). So a hand, a shadow or
+// someone walking by doesn't move the screen. Near darkness the sensor flickers
+// between 0 and 2: a change of less than 3 lux never counts. Compared with the
+// light last used, so a slow drift still gets through once it adds up.
+const BRIGHTER_SHARE = 0.10;
+const DARKER_SHARE = 0.20;
+const BRIGHTER_AFTER_MS = 3000;
+const DARKER_AFTER_MS = 7000;
 const NOISE_LUX = 3;
+// After a wake-up the room may have changed: for this long every change counts at
+// once and the screen catches up within a fraction of a second (as Apple's fast
+// mode after power-up does).
+const FAST_AFTER_WAKE_S = 30;
+const FAST_TAU_S = 0.1;
+// The brightness keys and slider teach the curve: this long after the last
+// change, the brightness chosen becomes the curve's at this light level and the
+// slider goes back to the middle. Not right after a wake (the eyes are adjusting
+// and the reading is new), nor while the sensor is out.
+const LEARN_AFTER_MS = 2000;
+const NO_LEARNING_AFTER_WAKE_S = 10;
 // After a wake-up the sensor first reads 0 until silverpanda-als-after-sleep
 // reconnects it and restarts iio-sensor-proxy (~6 s). The brightness holds still
 // until a reading from the restarted sensor comes in, or this long at most.
@@ -92,10 +110,12 @@ export default class AutoBrightness extends Extension {
         }
         this._manager = manager;
         this._applyTarget = v => setter.call(manager, v);
-        // The slider moved (brightness keys too): its bias changes with it.
+        // The slider moved (brightness keys too): its bias changes with it, and once
+        // it rests the choice goes into the curve.
         manager.connectObject('user-update', () => {
             if (this._current !== null)
                 this._applyTarget(this._shellTarget(this._current));
+            this._scheduleLearning();
         }, this);
         // What gsd-power sends over D-Bus is kept (and put back on disable), not applied.
         this._gsdTarget = manager.autoBrightnessTarget;
@@ -116,6 +136,13 @@ export default class AutoBrightness extends Extension {
         this._claimReplied = false;
         this._hold = false;
         this._holdTimer = 0;
+        this._waking = false;
+        this._fastUntil = 0;
+        this._wokeAt = 0;
+        this._pendingTimer = 0;
+        this._pendingDir = 0;
+        this._pendingLux = null;
+        this._learnTimer = 0;
         // Sleep: readings stop counting when it starts and until the sensor is back after it.
         this._sleepSignal = Gio.DBus.system.signal_subscribe('org.freedesktop.login1',
             'org.freedesktop.login1.Manager', 'PrepareForSleep', '/org/freedesktop/login1', null,
@@ -125,6 +152,8 @@ export default class AutoBrightness extends Extension {
             });
         this._settings = this.getSettings();
         this._power = new Gio.Settings({schema_id: POWER_SCHEMA});
+        this._color = new Gio.Settings({schema_id: COLOR_SCHEMA});
+        this._nightDark = null;
         this._power.connectObject('changed::ambient-enabled', () => this._update(), this);
         this._settings.connectObject('changed', () => this._update(), this);
 
@@ -183,6 +212,10 @@ export default class AutoBrightness extends Extension {
         this._unpatchReadback();
         Gio.DBus.system.signal_unsubscribe(this._sleepSignal);
         this._clearHoldTimer();
+        this._cancelPending();
+        if (this._learnTimer)
+            GLib.source_remove(this._learnTimer);
+        this._learnTimer = 0;
         this._stop();
         this._cancel.cancel();
         if (this._proxy) {
@@ -196,7 +229,7 @@ export default class AutoBrightness extends Extension {
         delete this._manager.autoBrightnessTarget;
         this._applyTarget(this._gsdTarget ?? -1);
         this._manager = this._applyTarget = this._proxy = this._cancel = null;
-        this._settings = this._power = null;
+        this._settings = this._power = this._color = null;
     }
 
     // GNOME Shell copies a backlight level it didn't set itself into the slider. With
@@ -244,9 +277,13 @@ export default class AutoBrightness extends Extension {
         return Boolean(this._keyboard) && this._settings.get_boolean('keyboard') && this._sensor();
     }
 
-    // Hold the light sensor only while the screen or the keyboard follows the room.
+    _nightLightOn() {
+        return this._settings.get_boolean('night-light') && this._sensor();
+    }
+
+    // Hold the light sensor only while the screen, the keyboard or Night Light follows the room.
     _claim() {
-        const want = this._sensor() && (this._on() || this._keyboardOn());
+        const want = this._sensor() && (this._on() || this._keyboardOn() || this._nightLightOn());
         if (!this._proxy || want === this._claimed)
             return;
         this._claimed = want;
@@ -266,8 +303,10 @@ export default class AutoBrightness extends Extension {
         if (!this._manager)
             return;
         this._hold = true;
+        this._waking = seconds > 0;
         this._stop();
         this._clearHoldTimer();
+        this._cancelPending();
         if (seconds > 0) {
             this._holdTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
                 this._holdTimer = 0;
@@ -281,8 +320,17 @@ export default class AutoBrightness extends Extension {
     _endHold() {
         this._clearHoldTimer();
         this._hold = false;
+        if (this._waking) {
+            this._wokeAt = GLib.get_monotonic_time();
+            this._fastUntil = this._wokeAt + FAST_AFTER_WAKE_S * 1e6;
+        }
+        this._waking = false;
         this._lux = null;
         this._read();
+    }
+
+    _fast() {
+        return GLib.get_monotonic_time() < this._fastUntil;
     }
 
     _clearHoldTimer() {
@@ -295,19 +343,94 @@ export default class AutoBrightness extends Extension {
         if (this._hold)
             return;
         const lux = this._proxy?.LightLevel;
-        if (typeof lux !== 'number') {
-            this._lux = null;
-        } else if (this._lux === null || this._isChange(lux, this._lux)) {
-            this._lux = lux;
-        } else {
-            return; // noise
+        const direction = typeof lux === 'number' && this._lux !== null
+            ? this._direction(lux, this._lux) : null;
+        if (direction === 0) {
+            this._cancelPending(); // back where it was (or never far): nothing happened
+            return;
         }
-        this._update();
+        if (direction === null || this._fast()) {
+            this._cancelPending();
+            this._lux = typeof lux === 'number' ? lux : null;
+            this._update();
+            return;
+        }
+        // Brighter or darker: wait to see that it lasts, then take the latest reading.
+        this._pendingLux = lux;
+        if (this._pendingTimer && this._pendingDir === direction)
+            return;
+        this._cancelPending();
+        this._pendingLux = lux;
+        this._pendingDir = direction;
+        this._pendingTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            direction > 0 ? BRIGHTER_AFTER_MS : DARKER_AFTER_MS, () => {
+                this._pendingTimer = 0;
+                this._pendingDir = 0;
+                this._lux = this._pendingLux;
+                this._update();
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
-    _isChange(lux, last) {
-        return Math.abs(lux - last) >= NOISE_LUX &&
-            Math.abs(lux - last) > NOISE_SHARE * Math.max(lux, last);
+    // 1 brighter, -1 darker, 0 the same light as far as the screen goes.
+    _direction(lux, last) {
+        if (Math.abs(lux - last) < NOISE_LUX)
+            return 0;
+        if (lux > last * (1 + BRIGHTER_SHARE))
+            return 1;
+        if (lux < last * (1 - DARKER_SHARE))
+            return -1;
+        return 0;
+    }
+
+    _cancelPending() {
+        if (this._pendingTimer)
+            GLib.source_remove(this._pendingTimer);
+        this._pendingTimer = 0;
+        this._pendingDir = 0;
+    }
+
+    _scheduleLearning() {
+        if (this._learnTimer)
+            GLib.source_remove(this._learnTimer);
+        this._learnTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LEARN_AFTER_MS, () => {
+            this._learnTimer = 0;
+            this._learn();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // The brightness the user settled on becomes the curve's at this light level.
+    _learn() {
+        const scale = this._manager?.globalScale;
+        if (!scale || !this._on() || this._hold || this._lux === null || this._current === null)
+            return;
+        if (GLib.get_monotonic_time() - this._wokeAt < NO_LEARNING_AFTER_WAKE_S * 1e6)
+            return;
+        const s = scale.value;
+        if (Math.abs(s - 0.5) < 0.01)
+            return;
+        // What the screen shows now stays; from there it glides to the new curve.
+        this._current = this._shown(this._current, s);
+        const want = this._shown(this._goal ?? this._current, s);
+        this._resetSlider();
+        this._settings.set_value('points',
+            new GLib.Variant('ad', learnAt(this._lux, want, readCurve(this._settings))));
+        this._applyTarget(this._shellTarget(this._current));
+    }
+
+    // The slider back to the middle, quietly: no on-screen display, no user-update.
+    _resetSlider() {
+        const m = this._manager;
+        m._inhibitUpdates = true;
+        try {
+            m.globalScale.value = 0.5;
+            for (const scale of m._monitorScales?.values() ?? [])
+                scale.syncWithScale(m.globalScale);
+        } finally {
+            m._inhibitUpdates = false;
+        }
+        m._saveBrightnesses?.();
     }
 
     _update() {
@@ -316,6 +439,7 @@ export default class AutoBrightness extends Extension {
         this._claim();
         this._toggle?.set({visible: this._sensor()});
         this._updateKeyboard();
+        this._updateNightLight();
         // Sleep, or the sensor briefly gone (iio-sensor-proxy restarting): stay put,
         // rather than follow a stale reading or hand the screen to gsd-power for a moment.
         if (this._power.get_boolean('ambient-enabled') && this._current !== null &&
@@ -349,18 +473,24 @@ export default class AutoBrightness extends Extension {
     // slider, so every key press still shows).
     _shellTarget(auto) {
         const s = this._manager.globalScale?.value ?? 0.5;
+        return Math.clamp(this._shown(auto, s) - s + 0.5, 0, 1);
+    }
+
+    // The brightness on screen for an automatic level and a slider position.
+    _shown(auto, s) {
         const shifted = auto + s - 0.5;
         const shown = s < 0.5
             ? Math.max(shifted, auto * s / 0.5)
             : Math.min(shifted, auto + (1 - auto) * (s - 0.5) / 0.5);
-        return Math.clamp(shown - s + 0.5, 0, 1);
+        return Math.clamp(shown, 0, 1);
     }
 
     // Glide toward the goal: about 95% of the way in `response` seconds when
     // brightening, three times slower when dimming.
     _step() {
         const response = this._settings.get_double('response');
-        const tau = (this._goal > this._current ? response : 3 * response) / 3;
+        const tau = this._fast() ? FAST_TAU_S
+            : (this._goal > this._current ? response : 3 * response) / 3;
         this._current += (this._goal - this._current) * (1 - Math.exp(-TICK_MS / 1000 / tau));
         const done = Math.abs(this._goal - this._current) < 0.002;
         if (done)
@@ -388,6 +518,24 @@ export default class AutoBrightness extends Extension {
         this._kbdDark = dark;
         this._kbdSet = level;
         this._keyboard.Brightness = level;
+    }
+
+    // In Night Light's hours, warm colours only in a dark room: the hours stay GNOME's
+    // (Settings → Displays), this turns its switch on when the room goes dark and off
+    // when it's lit. Only on a flip, so turning it on or off by hand sticks until then.
+    _updateNightLight() {
+        if (!this._nightLightOn() || this._lux === null || this._hold) {
+            if (!this._hold)
+                this._nightDark = null;
+            return;
+        }
+        const off = this._settings.get_int('night-light-lux');
+        const dark = this._nightDark ? this._lux < off : this._lux < off * KEYBOARD_ON_SHARE;
+        if (dark === this._nightDark)
+            return;
+        this._nightDark = dark;
+        if (this._color.get_boolean('night-light-enabled') !== dark)
+            this._color.set_boolean('night-light-enabled', dark);
     }
 
     _keyboardChanged(level, source) {

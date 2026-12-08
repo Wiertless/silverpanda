@@ -43,8 +43,8 @@ msgstr "Przywróć domyślne"
 msgid "keyboard off"
 msgstr "klawiatura wył."
 
-msgid "The screen follows the light in the room. The brightness slider still works: below the middle the screen is darker than the curve, above it brighter."
-msgstr "Ekran dopasowuje się do światła w pokoju. Suwak jasności nadal działa: poniżej środka ekran jest ciemniejszy od krzywej, powyżej jaśniejszy."
+msgid "The screen follows the light in the room. The brightness keys and slider teach it: a moment after you change the brightness, the curve takes your choice for this light level and the slider goes back to the middle."
+msgstr "Ekran dopasowuje się do światła w pokoju. Klawisze i suwak jasności go uczą: chwilę po zmianie jasności krzywa przyjmuje Twój wybór dla tego poziomu światła, a suwak wraca na środek."
 
 msgid "Automatic Screen Brightness"
 msgstr "Automatyczna jasność ekranu"
@@ -99,3 +99,12 @@ msgstr "ekran {percent}%"
 
 msgid "No light sensor found"
 msgstr "Nie znaleziono czujnika światła"
+
+msgid "Night Light"
+msgstr "Światło nocne"
+
+msgid "In the hours set in Settings → Displays → Night Light, the warm colours come on only when the room is dark."
+msgstr "W godzinach ustawionych w Ustawienia → Ekrany → Światło nocne ciepłe kolory włączają się tylko w ciemnym pokoju."
+
+msgid "Only in a dark room"
+msgstr "Tylko w ciemnym pokoju"
