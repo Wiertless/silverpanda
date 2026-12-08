@@ -58,6 +58,37 @@ function slopes(xs, ys) {
     return m;
 }
 
+/** How far one adjustment may move a point of the curve. */
+const LEARN_MAX = 0.25;
+
+/**
+ * The curve after the user chose brightness `want` at light level `lux`: the two
+ * points around it move (at most LEARN_MAX each) so the line passes through the
+ * choice, and the rest move only as far as keeping the line rising needs. So a
+ * change in the dark doesn't touch daylight, unlike a bias over the whole curve
+ * (which Android dropped in 9: people re-adjusted it in every room).
+ */
+export function learnAt(lux, want, points) {
+    const xs = BANDS.map(position);
+    const x = position(lux);
+    const above = xs.findIndex(v => v >= x);
+    const [lo, hi] = above === -1 ? [xs.length - 1, xs.length - 1]
+        : above === 0 ? [0, 0] : [above - 1, above];
+    const near = x - xs[lo] <= xs[hi] - x ? lo : hi;
+    const limit = (j, v) => Math.min(1, Math.max(0,
+        Math.min(points[j] + LEARN_MAX, Math.max(points[j] - LEARN_MAX, v))));
+    let p = [...points];
+    // A second pass corrects what the smooth line made of the first.
+    for (let pass = 0; pass < 2; pass++) {
+        const d = want - target(lux, p);
+        p[lo] = limit(lo, p[lo] + d);
+        if (hi !== lo)
+            p[hi] = limit(hi, p[hi] + d);
+        p = keepRising(p, near);
+    }
+    return p;
+}
+
 /** The screen brightness (0–1) for a light level. */
 export function target(lux, points) {
     const xs = BANDS.map(position);

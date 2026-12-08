@@ -5,7 +5,7 @@
     <key name="points" type="ad">
       <default>[0.03, 0.08, 0.15, 0.25, 0.5, 0.8, 1.0]</default>
       <summary>Brightness curve</summary>
-      <description>Screen brightness (0–1) at 0, 10, 50, 150, 500, 1500 and 3500 lux, before the brightness slider's adjustment; joined by a smooth rising line.</description>
+      <description>Screen brightness (0–1) at 0, 10, 50, 150, 500, 1500 and 3500 lux, joined by a smooth rising line. A brightness change with the keys or slider moves the points around the room's light level.</description>
     </key>
     <key name="response" type="d">
       <range min="0.2" max="10.0"/>
@@ -29,6 +29,17 @@
       <default>80</default>
       <summary>Keyboard off above</summary>
       <description>Light level in lux above which the keyboard backlight goes off; it comes back on below 70% of it.</description>
+    </key>
+    <key name="night-light" type="b">
+      <default>true</default>
+      <summary>Night Light only in a dark room</summary>
+      <description>In Night Light's hours (Settings → Displays), turn it on when the room is dark and off when it's lit.</description>
+    </key>
+    <key name="night-light-lux" type="i">
+      <range min="1" max="2000"/>
+      <default>30</default>
+      <summary>Night Light off above</summary>
+      <description>Light level in lux above which Night Light goes off; it comes back on below 70% of it.</description>
     </key>
   </schema>
 </schemalist>

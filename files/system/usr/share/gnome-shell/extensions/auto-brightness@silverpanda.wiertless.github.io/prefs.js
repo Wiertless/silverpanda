@@ -14,6 +14,7 @@ import {BANDS, keepRising, position, readCurve, target} from './curve.js';
 const POWER_SCHEMA = 'org.gnome.settings-daemon.plugins.power';
 const GRAPH_MAX_LUX = 10000; // the graph's right edge
 const KEYBOARD_KEYS = ['keyboard-level', 'keyboard-off-lux'];
+const NIGHT_KEYS = ['night-light-lux'];
 const KEYBOARD_ON_SHARE = 0.7; // as in extension.js
 const POINT_RADIUS = 7;
 const GRAB_DISTANCE = 22; // px from a point that still picks it up
@@ -306,8 +307,9 @@ export default class AutoBrightnessPrefs extends ExtensionPreferences {
 
         // On/off is GNOME's own switch, so it's the same one Settings and Quick Settings show.
         const intro = new Adw.PreferencesGroup({
-            description: _('The screen follows the light in the room. The brightness slider still works: ' +
-                'below the middle the screen is darker than the curve, above it brighter.'),
+            description: _('The screen follows the light in the room. The brightness keys and slider teach it: ' +
+                'a moment after you change the brightness, the curve takes your choice for this light level ' +
+                'and the slider goes back to the middle.'),
         });
         const toggle = new Adw.SwitchRow({
             title: _('Automatic Screen Brightness'),
@@ -359,10 +361,26 @@ export default class AutoBrightnessPrefs extends ExtensionPreferences {
         }
         page.add(keyboard);
 
+        const night = new Adw.PreferencesGroup({
+            title: _('Night Light'),
+            description: _('In the hours set in Settings → Displays → Night Light, the warm colours come on only when the room is dark.'),
+        });
+        night.set_header_suffix(resetButton(() => NIGHT_KEYS.forEach(k => settings.reset(k))));
+        const nightToggle = new Adw.SwitchRow({title: _('Only in a dark room')});
+        settings.bind('night-light', nightToggle, 'active', Gio.SettingsBindFlags.DEFAULT);
+        night.add(nightToggle);
+        const nightOff = spinRow(settings, 'night-light-lux', _('Turns off above'),
+            '', {min: 1, max: 2000, step: 5, digits: 0});
+        settings.bind('night-light', nightOff, 'sensitive', Gio.SettingsBindFlags.GET);
+        night.add(nightOff);
+        page.add(night);
+
         const update = () => {
             const off = settings.get_int('keyboard-off-lux');
             kbdOff.subtitle = _('Lux; back on below {on}')
                 .replace('{on}', String(Math.round(off * KEYBOARD_ON_SHARE)));
+            nightOff.subtitle = _('Lux; back on below {on}')
+                .replace('{on}', String(Math.round(settings.get_int('night-light-lux') * KEYBOARD_ON_SHARE)));
             if (lux !== null) {
                 room.subtitle = _('{lux} lux: {what}')
                     .replace('{lux}', String(Math.round(lux))).replace('{what}', describeLux(lux));

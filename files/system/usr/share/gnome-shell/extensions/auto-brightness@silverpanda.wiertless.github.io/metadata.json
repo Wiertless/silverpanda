@@ -8,6 +8,7 @@
     "51",
     "52"
   ],
+  "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.silverpanda-auto-brightness",
   "url": "https://github.com/Wiertless/silverpanda",
   "gettext-domain": "silverpanda-auto-brightness"
