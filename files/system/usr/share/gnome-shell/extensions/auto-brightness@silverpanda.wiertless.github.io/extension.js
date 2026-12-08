@@ -199,6 +199,10 @@ export default class AutoBrightness extends Extension {
         this._toggle = new AutoBrightnessToggle(this);
         this._indicator.quickSettingsItems.push(this._toggle);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+        // It keeps running on the lock screen (a wake starts there: before, GNOME turned it
+        // off there, gsd-power's own curve took over, and unlocking jumped back to this
+        // one), but its toggle and settings belong to the unlocked session.
+        Main.sessionMode.connectObject('updated', () => this._update(), this);
         this._update();
     }
 
@@ -209,6 +213,7 @@ export default class AutoBrightness extends Extension {
         this._indicator.destroy();
         this._toggle = this._indicator = null;
         this._manager.disconnectObject(this);
+        Main.sessionMode.disconnectObject(this);
         this._unpatchReadback();
         Gio.DBus.system.signal_unsubscribe(this._sleepSignal);
         this._clearHoldTimer();
@@ -403,6 +408,8 @@ export default class AutoBrightness extends Extension {
     // The brightness the user settled on becomes the curve's at this light level.
     _learn() {
         const scale = this._manager?.globalScale;
+        if (Main.sessionMode.isLocked)
+            return;
         if (!scale || !this._on() || this._hold || this._lux === null || this._current === null)
             return;
         if (GLib.get_monotonic_time() - this._wokeAt < NO_LEARNING_AFTER_WAKE_S * 1e6)
@@ -437,7 +444,7 @@ export default class AutoBrightness extends Extension {
         if (!this._manager)
             return;
         this._claim();
-        this._toggle?.set({visible: this._sensor()});
+        this._toggle?.set({visible: this._sensor() && !Main.sessionMode.isLocked});
         this._updateKeyboard();
         this._updateNightLight();
         // Sleep, or the sensor briefly gone (iio-sensor-proxy restarting): stay put,
