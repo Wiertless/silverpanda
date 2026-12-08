@@ -107,6 +107,8 @@ export default class AutoBrightness extends Extension {
             },
         });
 
+        this._patchReadback();
+
         this._lux = null;
         this._current = null;
         this._goal = null;
@@ -178,6 +180,7 @@ export default class AutoBrightness extends Extension {
         this._indicator.destroy();
         this._toggle = this._indicator = null;
         this._manager.disconnectObject(this);
+        this._unpatchReadback();
         Gio.DBus.system.signal_unsubscribe(this._sleepSignal);
         this._clearHoldTimer();
         this._stop();
@@ -194,6 +197,39 @@ export default class AutoBrightness extends Extension {
         this._applyTarget(this._gsdTarget ?? -1);
         this._manager = this._applyTarget = this._proxy = this._cancel = null;
         this._settings = this._power = null;
+    }
+
+    // GNOME Shell copies a backlight level it didn't set itself into the slider. With
+    // auto brightness the slider is a bias, not a level: amdgpu reports
+    // actual_brightness on another scale than brightness (2819 vs 8299 of 65535), and
+    // when the shell reads it back (after a wake, among others) the bias jumped to
+    // about the real level, the screen with it, and the next brightness key jumped
+    // back the other way. While auto brightness runs, such a read only updates what
+    // the shell remembers as set.
+    _patchReadback() {
+        const scale = this._manager._monitorScales?.values().next().value;
+        const proto = scale && Object.getPrototypeOf(scale);
+        if (!proto?.syncWithBacklight) {
+            console.warn(`${this.uuid}: no monitor brightness scale to guard`);
+            return;
+        }
+        const manager = this._manager;
+        const original = proto.syncWithBacklight;
+        proto.syncWithBacklight = function () {
+            if (manager.autoBrightnessTarget < 0)
+                return original.call(this);
+            const [backlight] = this._getBacklights();
+            if (backlight)
+                this._currentBacklightBrightness = backlight.brightness;
+            return false;
+        };
+        this._readback = {proto, original};
+    }
+
+    _unpatchReadback() {
+        if (this._readback)
+            this._readback.proto.syncWithBacklight = this._readback.original;
+        this._readback = null;
     }
 
     _sensor() {
