@@ -1,5 +1,7 @@
 [Unit]
 Description=Restart into a staged update at night and go back to sleep
+StartLimitIntervalSec=10min
+StartLimitBurst=4
 
 [Service]
 Type=oneshot
@@ -7,3 +9,7 @@ Type=oneshot
 # at once and froze the job mid-wait. It puts itself back to sleep past this
 # lock (systemctl suspend --check-inhibitors=no).
 ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block --who=silverpanda-nightly "--why=Restarting into a staged update" /usr/libexec/silverpanda/nightly-update.sh
+# Right after the timer wakes the laptop, logind may still count the suspend
+# as running and refuse the lock ("operation ... already running"): try again.
+Restart=on-failure
+RestartSec=20s
