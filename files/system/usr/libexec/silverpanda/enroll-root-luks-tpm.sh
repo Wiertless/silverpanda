@@ -30,6 +30,11 @@ fi
 # container that actually backs the root filesystem. Never guess another disk.
 root_source=$(/usr/bin/findmnt --noheadings --output SOURCE --target / 2>/dev/null || true)
 root_source=${root_source%%\[*}
+# With composefs, / is an overlay ("composefs"); the real disk backs /sysroot.
+if [[ ! -b "$root_source" ]]; then
+  root_source=$(/usr/bin/findmnt --noheadings --output SOURCE --mountpoint /sysroot 2>/dev/null || true)
+  root_source=${root_source%%\[*}
+fi
 if [[ -z "$root_source" || ! -e "$root_source" ]]; then
   log 'could not resolve the root filesystem block device; skipping.'
   exit 0
