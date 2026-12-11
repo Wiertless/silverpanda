@@ -111,6 +111,8 @@ modules:
       # Critical and important security fixes the base image doesn't have yet
       - security-updates.sh
       - firewalld-default-zone.sh
+      # Fingerprint login, unlock and sudo (shows the option in Settings)
+      - fingerprint-login.sh
       # Pinned release of github.com/Wiertless/panda-assistant
       - panda-assistant.sh
       # Automatic Screen Brightness that follows the room (GNOME Shell extension)
