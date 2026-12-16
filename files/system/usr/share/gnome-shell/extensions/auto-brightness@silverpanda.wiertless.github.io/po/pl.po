@@ -103,8 +103,8 @@ msgstr "Nie znaleziono czujnika światła"
 msgid "Night Light"
 msgstr "Światło nocne"
 
-msgid "In the hours set in Settings → Displays → Night Light, the warm colours come on only when the room is dark."
-msgstr "W godzinach ustawionych w Ustawienia → Ekrany → Światło nocne ciepłe kolory włączają się tylko w ciemnym pokoju."
+msgid "The warm colours come on whenever the room is dark, at any hour, and go off when it's lit."
+msgstr "Ciepłe kolory włączają się zawsze, gdy w pokoju jest ciemno, o każdej porze, i wyłączają się, gdy jest jasno."
 
 msgid "Only in a dark room"
 msgstr "Tylko w ciemnym pokoju"
