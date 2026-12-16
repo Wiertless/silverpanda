@@ -17,6 +17,10 @@ import {learnAt, readCurve, target} from './curve.js';
 
 const POWER_SCHEMA = 'org.gnome.settings-daemon.plugins.power';
 const COLOR_SCHEMA = 'org.gnome.settings-daemon.plugins.color';
+// Night Light's hours with "from" equal to "to": gsd-color counts that as the
+// whole day. Noon, so its one-hour fade-in (11:00–12:00) falls when rooms are lit.
+const ALL_DAY = 12.0;
+const SCHEDULE_KEYS = ['night-light-schedule-automatic', 'night-light-schedule-from', 'night-light-schedule-to'];
 const TICK_MS = 50;
 // The keyboard (and Night Light) come back on below this share of their off level
 // (no flicker at the edge).
@@ -229,6 +233,7 @@ export default class AutoBrightness extends Extension {
             this._proxy.disconnectObject(this);
         }
         this._keyboard = null;
+        this._nightLightAllDay(false);
         this._power.disconnectObject(this);
         this._settings.disconnectObject(this);
         delete this._manager.autoBrightnessTarget;
@@ -527,10 +532,13 @@ export default class AutoBrightness extends Extension {
         this._keyboard.Brightness = level;
     }
 
-    // In Night Light's hours, warm colours only in a dark room: the hours stay GNOME's
-    // (Settings → Displays), this turns its switch on when the room goes dark and off
-    // when it's lit. Only on a flip, so turning it on or off by hand sticks until then.
+    // Warm colours whenever the room is dark, at any hour: GNOME's Night Light hours
+    // are set to the whole day (and put back when this is off), and this turns its
+    // switch on when the room goes dark and off when it's lit. Only on a flip, so
+    // turning it on or off by hand sticks until then.
     _updateNightLight() {
+        if (!this._nightLightOn())
+            this._nightLightAllDay(false);
         if (!this._nightLightOn() || this._lux === null || this._hold) {
             if (!this._hold)
                 this._nightDark = null;
@@ -541,8 +549,30 @@ export default class AutoBrightness extends Extension {
         if (dark === this._nightDark)
             return;
         this._nightDark = dark;
+        this._nightLightAllDay(true);
         if (this._color.get_boolean('night-light-enabled') !== dark)
             this._color.set_boolean('night-light-enabled', dark);
+    }
+
+    // The user's hours are saved in this extension's settings, not in memory, so they
+    // come back even after GNOME Shell stopped without disabling the extension.
+    _nightLightAllDay(on) {
+        const saved = this._settings.get_value('night-light-saved-schedule').deepUnpack();
+        if (on === (saved[1] >= 0))
+            return;
+        const c = this._color;
+        if (on) {
+            this._settings.set_value('night-light-saved-schedule', new GLib.Variant('(bdd)',
+                [c.get_boolean(SCHEDULE_KEYS[0]), c.get_double(SCHEDULE_KEYS[1]), c.get_double(SCHEDULE_KEYS[2])]));
+            c.set_boolean(SCHEDULE_KEYS[0], false);
+            c.set_double(SCHEDULE_KEYS[1], ALL_DAY);
+            c.set_double(SCHEDULE_KEYS[2], ALL_DAY);
+        } else {
+            c.set_boolean(SCHEDULE_KEYS[0], saved[0]);
+            c.set_double(SCHEDULE_KEYS[1], saved[1]);
+            c.set_double(SCHEDULE_KEYS[2], saved[2]);
+            this._settings.reset('night-light-saved-schedule');
+        }
     }
 
     _keyboardChanged(level, source) {

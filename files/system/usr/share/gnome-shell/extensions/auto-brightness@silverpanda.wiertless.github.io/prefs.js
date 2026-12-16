@@ -363,7 +363,7 @@ export default class AutoBrightnessPrefs extends ExtensionPreferences {
 
         const night = new Adw.PreferencesGroup({
             title: _('Night Light'),
-            description: _('In the hours set in Settings → Displays → Night Light, the warm colours come on only when the room is dark.'),
+            description: _('The warm colours come on whenever the room is dark, at any hour, and go off when it\'s lit.'),
         });
         night.set_header_suffix(resetButton(() => NIGHT_KEYS.forEach(k => settings.reset(k))));
         const nightToggle = new Adw.SwitchRow({title: _('Only in a dark room')});

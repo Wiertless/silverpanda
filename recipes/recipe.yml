@@ -90,6 +90,8 @@ modules:
         - silverpanda-libvirt-network.service
         - silverpanda-firstboot-luks-tpm.service
         - silverpanda-remove-tpm-keyring-selinux.service
+        # Admin users join render, which has the NPU's locked-memory limit
+        - silverpanda-npu-render-group.service
         # While an update is staged: wake at night, restart into it (battery
         # above 20% or plugged in, nothing open it can't reopen), and go back to sleep.
         - silverpanda-nightly.path
@@ -111,6 +113,8 @@ modules:
       # Critical and important security fixes the base image doesn't have yet
       - security-updates.sh
       - firewalld-default-zone.sh
+      # Fingerprint login, unlock and sudo (shows the option in Settings)
+      - fingerprint-login.sh
       # Pinned release of github.com/Wiertless/panda-assistant
       - panda-assistant.sh
       # Automatic Screen Brightness that follows the room (GNOME Shell extension)
