@@ -1,0 +1,12 @@
+[Unit]
+Description=Give SilverPanda's admin users the NPU's locked-memory limit (render group)
+After=local-fs.target
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/silverpanda/npu-render-group.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
